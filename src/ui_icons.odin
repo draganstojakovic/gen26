@@ -1,0 +1,60 @@
+package main
+
+// 8x8 browser icons sampled pixel for pixel from native 320x200-style captures of KGen98's file
+// browser (see THIRD_PARTY.md). Row-major ARGB, 0 = transparent.
+Icon :: [64]u32
+
+ICON_UP := Icon{
+	         0,          0, 0xFF34088E, 0xFF595DEF, 0xFF34088E,          0,          0,          0,
+	         0, 0xFF34088E, 0xFF595DEF, 0xFF6D6DFF, 0xFF595DEF, 0xFF34088E,          0,          0,
+	0xFF34088E, 0xFF595DEF, 0xFF6D6DFF, 0xFF6D6DFF, 0xFF6D6DFF, 0xFF595DEF, 0xFF34088E,          0,
+	         0,          0, 0xFF595DEF, 0xFF6D6DFF, 0xFF595DEF,          0,          0,          0,
+	         0,          0, 0xFF4549B6, 0xFF6D6DFF, 0xFF6D6DFF, 0xFF595DEF, 0xFF595DEF,          0,
+	         0,          0, 0xFF34088E, 0xFF595DEF, 0xFF6D6DFF, 0xFF6D6DFF, 0xFF6D6DFF,          0,
+	         0,          0,          0, 0xFF34088E, 0xFF4549B6, 0xFF595DEF, 0xFF595DEF,          0,
+	         0,          0,          0,          0,          0,          0,          0,          0,
+}
+
+ICON_FOLDER := Icon{
+	         0, 0xFF4D2861, 0xFF654969, 0xFF654969,          0,          0,          0,          0,
+	0xFF4D2861, 0xFFBEBE8E, 0xFFDFDF4D, 0xFFDFDF4D, 0xFF695182, 0xFF695182, 0xFF695182, 0xFF4D2861,
+	0xFF695182, 0xFFEFF3AA, 0xFFEFF3AA, 0xFFEFF3AA, 0xFFEFF3AA, 0xFFEFF3AA, 0xFFEFF3AA, 0xFF654969,
+	0xFF695182, 0xFFEFF3AA, 0xFFDFDF4D, 0xFFDFDF4D, 0xFFDFDF4D, 0xFFDFDF4D, 0xFFDFDF4D, 0xFF654969,
+	0xFF695182, 0xFFEFF3AA, 0xFFDFDF4D, 0xFFDFDF4D, 0xFFDFDF4D, 0xFFDFDF4D, 0xFFDFDF4D, 0xFF654969,
+	0xFF695182, 0xFFEFF3AA, 0xFFDFDF4D, 0xFFDFDF4D, 0xFFDFDF4D, 0xFFDFDF4D, 0xFFDFDF4D, 0xFF654969,
+	0xFF4D2861, 0xFF654969, 0xFF654969, 0xFF654969, 0xFF654969, 0xFF654969, 0xFF654969, 0xFF4D2861,
+	         0,          0,          0,          0,          0,          0,          0,          0,
+}
+
+ICON_DRIVE := Icon{
+	         0,          0,          0,          0,          0,          0,          0,          0,
+	         0,          0,          0,          0,          0,          0,          0,          0,
+	0xFFBA9296, 0xFFBA9296, 0xFFBA9296, 0xFFBA9296, 0xFFBA9296, 0xFFBA9296, 0xFF00FF00, 0xFFBA9296,
+	0xFFBA9296, 0xFFBA9296, 0xFFBA9296, 0xFFBA9296, 0xFFBA9296, 0xFFBA9296, 0xFFBA9296, 0xFFBA9296,
+	0xFFBA9296, 0xFF342424, 0xFF342424, 0xFF342424, 0xFF342424, 0xFF342424, 0xFF342424, 0xFFBA9296,
+	0xFFBA9296, 0xFFBA9296, 0xFFBA9296, 0xFFBA9296, 0xFFBA9296, 0xFFBA9296, 0xFFBA9296, 0xFFBA9296,
+	         0,          0,          0,          0,          0,          0,          0,          0,
+	         0,          0,          0,          0,          0,          0,          0,          0,
+}
+
+ICON_SMD := Icon{
+	         0, 0xFF51245D, 0xFF514979, 0xFF514979, 0xFF514979, 0xFF514979, 0xFF51245D,          0,
+	0xFF55246D, 0xFF929292, 0xFF514979, 0xFF514979, 0xFF514979, 0xFF514979, 0xFF929292, 0xFF55246D,
+	         0, 0xFF51245D, 0xFF514979, 0xFF514979, 0xFF514979, 0xFF514979, 0xFF51245D,          0,
+	0xFF55246D, 0xFF929292, 0xFF514979, 0xFF514979, 0xFF514979, 0xFF514979, 0xFF929292, 0xFF55246D,
+	         0, 0xFF51245D, 0xFF514979, 0xFF514979, 0xFF514979, 0xFF514979, 0xFF51245D,          0,
+	0xFF55246D, 0xFF929292, 0xFF514979, 0xFF514979, 0xFF514979, 0xFF514979, 0xFF929292, 0xFF55246D,
+	         0, 0xFF51245D, 0xFF514979, 0xFF514979, 0xFF514979, 0xFF514979, 0xFF51245D,          0,
+	         0,          0,          0,          0,          0,          0,          0,          0,
+}
+
+ICON_BIN := Icon{
+	         0, 0xFF51245D, 0xFF495D49, 0xFF495D49, 0xFF495D49, 0xFF495D49, 0xFF51245D,          0,
+	0xFF55246D, 0xFF929292, 0xFF495D49, 0xFF495D49, 0xFF495D49, 0xFF495D49, 0xFF929292, 0xFF55246D,
+	         0, 0xFF51245D, 0xFF495D49, 0xFF495D49, 0xFF495D49, 0xFF495D49, 0xFF51245D,          0,
+	0xFF55246D, 0xFF929292, 0xFF495D49, 0xFF495D49, 0xFF495D49, 0xFF495D49, 0xFF929292, 0xFF55246D,
+	         0, 0xFF51245D, 0xFF495D49, 0xFF495D49, 0xFF495D49, 0xFF495D49, 0xFF51245D,          0,
+	0xFF55246D, 0xFF929292, 0xFF495D49, 0xFF495D49, 0xFF495D49, 0xFF495D49, 0xFF929292, 0xFF55246D,
+	         0, 0xFF51245D, 0xFF495D49, 0xFF495D49, 0xFF495D49, 0xFF495D49, 0xFF51245D,          0,
+	         0,          0,          0,          0,          0,          0,          0,          0,
+}

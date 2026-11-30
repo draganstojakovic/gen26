@@ -1,0 +1,331 @@
+# Builds and tests Gen26 on Linux and Windows for every push to master and every pull request,
+# smoke-tests the release archives, and keeps them as workflow artifacts. The libretro core in the
+# archives is built from the pinned commit GPGX_COMMIT, and its source goes with every release. Pushing a tag
+# v<version> also publishes them as a GitHub release, provided the tag matches the VERSION file
+# and points at a commit on master.
+name: Build
+
+on:
+  push:
+    branches: [master]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  # Never cancel a release halfway through: that could leave it half-published.
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
+
+env:
+  ODIN_RELEASE: dev-2026-11
+  SDL2_VERSION: 2.32.10
+  # The Genesis Plus GX core that releases ship is built from this libretro/Genesis-Plus-GX
+  # commit. Bumping it is a deliberate change, reviewed like any other commit.
+  GPGX_COMMIT: 51348f65738b0c75f4b8b4488fbc67645e3769af
+
+jobs:
+  verify:
+    # Runs first, and only for tags, so a bad tag costs seconds instead of two full builds.
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          # Full history of every branch, so master is known without a credentialed fetch.
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: The tag must match VERSION and be on master
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          version="$(tr -d '[:space:]' < VERSION)"
+          if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "VERSION must be MAJOR.MINOR.PATCH, got '$version'"; exit 1
+          fi
+          if [[ "$TAG" != "v$version" ]]; then
+            echo "tag $TAG does not match VERSION ($version)"; exit 1
+          fi
+          git rev-parse --verify --quiet refs/remotes/origin/master >/dev/null || {
+            echo "origin/master was not fetched"; exit 1
+          }
+          status=0
+          git merge-base --is-ancestor "$GITHUB_SHA" refs/remotes/origin/master || status=$?
+          if [[ $status -eq 1 ]]; then
+            echo "tag commit $GITHUB_SHA is not on master (master is at $(git rev-parse refs/remotes/origin/master))"
+            exit 1
+          elif [[ $status -ne 0 ]]; then
+            echo "git merge-base failed with status $status"; exit 1
+          fi
+
+  core:
+    needs: verify
+    # The verify job is skipped for branch pushes and pull requests; that is fine.
+    if: ${{ !cancelled() && (needs.verify.result == 'success' || needs.verify.result == 'skipped') }}
+    # Builds the core at GPGX_COMMIT: the Linux library on the same old runner as the linux job (so
+    # it runs on older distributions too), the Windows one cross-compiled with MinGW. The source of
+    # that exact commit is kept for the release, because the core contains LGPL code.
+    runs-on: ubuntu-22.04
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Install MinGW
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends gcc-mingw-w64-x86-64 g++-mingw-w64-x86-64
+
+      - name: Check out the pinned core
+        run: |
+          git init -q "$RUNNER_TEMP/gpgx"
+          cd "$RUNNER_TEMP/gpgx"
+          git fetch -q --depth 1 https://github.com/libretro/Genesis-Plus-GX "$GPGX_COMMIT"
+          git checkout -q --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$GPGX_COMMIT"
+
+      - name: Build the core
+        run: |
+          mkdir -p core
+          make -C "$RUNNER_TEMP/gpgx" -f Makefile.libretro -j"$(nproc)"
+          cp "$RUNNER_TEMP/gpgx/genesis_plus_gx_libretro.so" core/
+          git -C "$RUNNER_TEMP/gpgx" clean -fdxq
+          make -C "$RUNNER_TEMP/gpgx" -f Makefile.libretro -j"$(nproc)" platform=win \
+            CC=x86_64-w64-mingw32-gcc CXX=x86_64-w64-mingw32-g++
+          cp "$RUNNER_TEMP/gpgx/genesis_plus_gx_libretro.dll" core/
+          python3 tools/fetch_core.py --dest core --platform linux --verify
+          python3 tools/fetch_core.py --dest core --platform windows --verify
+          # The DLLs the Windows core imports (only system ones are expected).
+          x86_64-w64-mingw32-objdump -p core/genesis_plus_gx_libretro.dll | grep 'DLL Name'
+          printf '%s\n' \
+            "The Genesis Plus GX libretro core in this package was built from" \
+            "https://github.com/libretro/Genesis-Plus-GX/commit/$GPGX_COMMIT" \
+            "Its complete source is attached to the Gen26 release as genesis_plus_gx-$GPGX_COMMIT-source.tar.gz." \
+            > core/GENESIS_PLUS_GX_VERSION.txt
+
+      - name: Archive the core's source
+        run: |
+          git -C "$RUNNER_TEMP/gpgx" archive --format=tar.gz --prefix="genesis_plus_gx-$GPGX_COMMIT/" \
+            -o "$PWD/genesis_plus_gx-$GPGX_COMMIT-source.tar.gz" HEAD
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: core
+          path: core/
+          if-no-files-found: error
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: release-source
+          path: genesis_plus_gx-*-source.tar.gz
+          if-no-files-found: error
+
+  linux:
+    needs: [verify, core]
+    if: ${{ !cancelled() && needs.core.result == 'success' && (needs.verify.result == 'success' || needs.verify.result == 'skipped') }}
+    # The oldest Ubuntu runner on offer, so the program and the SDL2 it bundles also run on older
+    # distributions.
+    runs-on: ubuntu-22.04
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Install build dependencies
+        # Odin links with clang. The rest are what SDL2 needs at build time to support X11,
+        # Wayland and the sound servers; it loads them at run time.
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            clang pkg-config \
+            libasound2-dev libpulse-dev libpipewire-0.3-dev \
+            libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxfixes-dev \
+            libxi-dev libxss-dev libxkbcommon-dev \
+            libwayland-dev wayland-protocols libdecor-0-dev \
+            libegl-dev libgl-dev libgles-dev libdrm-dev libgbm-dev \
+            libdbus-1-dev libudev-dev
+
+      - name: Install Odin
+        run: |
+          curl -fsSL -o odin.tar.gz \
+            "https://github.com/odin-lang/Odin/releases/download/$ODIN_RELEASE/odin-linux-amd64-$ODIN_RELEASE.tar.gz"
+          echo "65c9f6e97d6f8a30930e151f270ce5aeaa98fe8b2ba49fe067394e2af04f7618  odin.tar.gz" | sha256sum -c
+          mkdir -p "$RUNNER_TEMP/odin"
+          tar -xzf odin.tar.gz -C "$RUNNER_TEMP/odin" --strip-components=1
+          rm odin.tar.gz
+          echo "$RUNNER_TEMP/odin" >> "$GITHUB_PATH"
+
+      - name: Build SDL2 to bundle
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/sdl.tar.gz" \
+            "https://github.com/libsdl-org/SDL/releases/download/release-$SDL2_VERSION/SDL2-$SDL2_VERSION.tar.gz"
+          echo "5f5993c530f084535c65a6879e9b26ad441169b3e25d789d83287040a9ca5165  $RUNNER_TEMP/sdl.tar.gz" | sha256sum -c
+          tar -xzf "$RUNNER_TEMP/sdl.tar.gz" -C "$RUNNER_TEMP"
+          mkdir -p "$RUNNER_TEMP/sdl-build"
+          cd "$RUNNER_TEMP/sdl-build"
+          "$RUNNER_TEMP/SDL2-$SDL2_VERSION/configure" --prefix="$RUNNER_TEMP/sdl" --disable-static
+          make -j"$(nproc)"
+          make install
+          # Expect only libc and libm here: everything else is loaded on demand.
+          readelf -d "$RUNNER_TEMP/sdl/lib/libSDL2-2.0.so.0" | grep NEEDED
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: core
+          path: ${{ runner.temp }}/core
+
+      - name: Use the pinned core
+        run: |
+          mkdir -p cores
+          cp "$RUNNER_TEMP/core/genesis_plus_gx_libretro.so" cores/
+          cp "$RUNNER_TEMP/core/GENESIS_PLUS_GX_VERSION.txt" third_party/
+
+      - name: Test
+        run: SDL2_LIB="$RUNNER_TEMP/sdl/lib/libSDL2-2.0.so.0" ./test.sh
+
+      - name: Package
+        run: SDL2_LIB="$RUNNER_TEMP/sdl/lib/libSDL2-2.0.so.0" ./package.sh
+
+      - name: Smoke-test the package
+        run: |
+          mkdir -p "$RUNNER_TEMP/smoke"
+          tar -xzf dist/gen26-*-linux-x86_64.tar.gz -C "$RUNNER_TEMP/smoke"
+          dir=$(echo "$RUNNER_TEMP"/smoke/gen26-*)
+          game="$dir/gen26"
+          for f in LICENSE THIRD_PARTY.md third_party/GENESIS_PLUS_GX.txt third_party/GENESIS_PLUS_GX_VERSION.txt third_party/SDL2.txt third_party/ODIN.txt; do
+            test -s "$dir/$f"
+          done
+          # The bundled SDL2, not a system one, must be the one that loads.
+          ldd "$game" | grep -F "$dir/lib/libSDL2-2.0.so.0"
+          # The core must find everything it needs.
+          ! ldd "$dir/cores/genesis_plus_gx_libretro.so" | grep "not found"
+          [ "$("$game" --version)" = "gen26 $(tr -d '[:space:]' < VERSION)" ]
+          # Starts SDL and loads the core, then quits.
+          XDG_CONFIG_HOME="$RUNNER_TEMP/config" XDG_DATA_HOME="$RUNNER_TEMP/data" \
+            SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy timeout 60 "$game" --selftest
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: release-linux
+          path: dist/*.tar.gz
+          if-no-files-found: error
+
+  windows:
+    needs: [verify, core]
+    if: ${{ !cancelled() && needs.core.result == 'success' && (needs.verify.result == 'success' || needs.verify.result == 'skipped') }}
+    runs-on: windows-2025
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Install Odin
+        # Odin finds the Visual Studio linker and Windows SDK on the runner by itself. Its
+        # download already includes SDL2.dll (vendor\sdl2). The compiler is in the dist folder.
+        shell: pwsh
+        run: |
+          $ProgressPreference = 'SilentlyContinue'
+          $url = "https://github.com/odin-lang/Odin/releases/download/$env:ODIN_RELEASE/odin-windows-amd64-$env:ODIN_RELEASE.zip"
+          Invoke-WebRequest -Uri $url -OutFile odin.zip
+          $hash = (Get-FileHash odin.zip -Algorithm SHA256).Hash
+          if ($hash -ne '259effedf2997293c8fa4a5e497496f8ebce9f826652d9dd353a9dd2113c31fd') {
+            throw "Unexpected checksum for the Odin download: $hash"
+          }
+          Expand-Archive odin.zip -DestinationPath "$env:RUNNER_TEMP\odin"
+          Remove-Item odin.zip
+          Add-Content -Path $env:GITHUB_PATH -Value "$env:RUNNER_TEMP\odin\dist"
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: core
+          path: ${{ runner.temp }}/core
+
+      - name: Use the pinned core
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path cores | Out-Null
+          Copy-Item "$env:RUNNER_TEMP\core\genesis_plus_gx_libretro.dll" cores\
+          Copy-Item "$env:RUNNER_TEMP\core\GENESIS_PLUS_GX_VERSION.txt" third_party\
+
+      - name: Test
+        shell: cmd
+        run: call test.bat
+
+      - name: Package
+        shell: cmd
+        run: call package.bat
+
+      - name: Smoke-test the package
+        shell: pwsh
+        run: |
+          Expand-Archive (Get-Item dist\gen26-*-windows-x64.zip) -DestinationPath "$env:RUNNER_TEMP\smoke"
+          $dir = (Get-Item "$env:RUNNER_TEMP\smoke\gen26-*").FullName
+          foreach ($name in 'gen26.exe', 'SDL2.dll', 'cores\genesis_plus_gx_libretro.dll', 'README.md', 'VERSION', 'LICENSE', 'THIRD_PARTY.md', 'third_party\GENESIS_PLUS_GX.txt', 'third_party\GENESIS_PLUS_GX_VERSION.txt', 'third_party\SDL2.txt', 'third_party\ODIN.txt') {
+            if (-not (Test-Path -LiteralPath "$dir\$name")) { throw "The package has no $name" }
+          }
+          $game = "$dir\gen26.exe"
+
+          # Windows looks in the exe's folder, then the system folders, then PATH. Leave only the
+          # system folders, and start from another folder, so that nothing but the package can
+          # provide SDL2.dll.
+          $env:PATH = "$env:SystemRoot\System32;$env:SystemRoot"
+          $env:SDL_VIDEODRIVER = 'dummy'
+          $env:SDL_AUDIODRIVER = 'dummy'
+          $version = (Get-Content "$dir\VERSION" -Raw).Trim()
+          $out = (& $game --version | Out-String).Trim()
+          if ($LASTEXITCODE -ne 0 -or $out -ne "gen26 $version") { throw "--version printed: $out" }
+          # Starts SDL and loads the core, then quits.
+          $p = Start-Process -FilePath $game -ArgumentList '--selftest' -WorkingDirectory $env:RUNNER_TEMP -PassThru -Wait
+          if ($p.ExitCode -ne 0) { throw "gen26.exe --selftest exited with $($p.ExitCode)" }
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: release-windows
+          path: dist/*.zip
+          if-no-files-found: error
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [linux, windows]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      # Only the release-* artifacts (both archives and the core's source), not the bare core.
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: release-*
+          path: dist
+          merge-multiple: true
+
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          version="${TAG#v}"
+          # The tag has to match the version the archives were built with.
+          ls "dist/gen26-$version-linux-x86_64.tar.gz" "dist/gen26-$version-windows-x64.zip" \
+            "dist/genesis_plus_gx-$GPGX_COMMIT-source.tar.gz"
+          # So a download can be checked: sha256sum -c SHA256SUMS
+          (cd dist && sha256sum gen26-* genesis_plus_gx-* > SHA256SUMS)
+          # Create it as a draft, upload everything, and only then publish, so nobody ever sees
+          # a release with missing files.
+          # GitHub puts these notes above the generated ones.
+          notes="The bundled Genesis Plus GX core is built from libretro/Genesis-Plus-GX@$GPGX_COMMIT; its complete source is attached as genesis_plus_gx-$GPGX_COMMIT-source.tar.gz."
+          gh release create "$TAG" dist/* --repo "$GITHUB_REPOSITORY" \
+            --title "Gen26 $version" --notes "$notes" --generate-notes --draft
+          gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=false
